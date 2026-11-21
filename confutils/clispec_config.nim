@@ -295,6 +295,12 @@ proc cliConfigurationCode*[C, P](model: CliModel[C, P]; typeName,
     if exported: postfix(nnkAccQuoted.newTree(ident(name)), "*")
     else: nnkAccQuoted.newTree(ident(name))
   let loadName = exportedName("load")
+  # The name a generated body calls ``load`` by. ``loadName`` carries the
+  # export marker when ``exported`` is set, and that marker belongs on a
+  # definition only: spliced into a call it makes the callee ``load*``, which
+  # names no procedure, so every call of the no-``argv`` overload failed with
+  # a type mismatch on ``load*``.
+  let loadCallee = nnkAccQuoted.newTree(ident("load"))
   let loadWithOriginsName = exportedName("loadWithOrigins")
   let configSchemaName = exportedName("configSchema")
   let resolveName = genSym(nskProc, "resolve")
@@ -329,7 +335,7 @@ proc cliConfigurationCode*[C, P](model: CliModel[C, P]; typeName,
                     options = CliOptions()): `T` {.
         raises: [CliUsageError, CliHelpRequest, CliConfigError].} =
       ## ``load`` over ``sources`` and the process's own arguments.
-      `loadName`(t, cliCommandLineParams(), sources, options)
+      `loadCallee`(t, cliCommandLineParams(), sources, options)
 
     proc `loadWithOriginsName`(t: typedesc[`T`]; argv: openArray[string];
                                sources = CliSources();
