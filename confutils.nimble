@@ -35,8 +35,14 @@ requires "nim >= 2.0.0",
 # generated `argvOf` over an origin object calls. It also holds the
 # configuration value tree confutils' file formats parse into, and the checks
 # of a file's keys and values against a description
-# (`clispec/config_check`), which the layer loader runs.
-requires "https://github.com/metacraft-labs/nim-cli-spec#fcd5b309c2cb38656d8d2c3b39a7c4e72b5dfb3a"
+# (`clispec/config_check`), which the layer loader runs. Its generators
+# (`cliGrammarOf`, `cliProgramCode`, ...) take the located model
+# `parseCliModel` returns (`CliLocatedModel`): where each part of a
+# description was written is kept beside the model, not in it, so
+# `cliConfigurationCode` and `cliClassicGrammarCode` take one too and place
+# their diagnostics through it (nim-cli-spec f1abde5; bumped 2026-11-26 from
+# fcd5b30, which the located API does not compile against).
+requires "https://github.com/metacraft-labs/nim-cli-spec#4b25b3fda304a567be036dfadbe4ef42b0c93924"
 
 let nimc = getEnv("NIMC", "nim") # Which nim compiler to use
 let lang = getEnv("NIMLANG", "c") # Which backend (c/cpp/js)

@@ -66,7 +66,10 @@
 ##
 ## A consumer whose clispec model carries an extension generates the same
 ## code from its own macro: ``cliProgramCode`` followed by
-## ``cliConfigurationCode``.
+## ``cliConfigurationCode``, both over the located model ``parseCliModel``
+## returns (``CliLocatedModel``), so their diagnostics are placed where the
+## description was written. A model built by hand is wrapped with
+## ``cliLocated``; its diagnostics then have no position of their own.
 ##
 ## A program moving from a confutils configuration type onto a description
 ## can keep that type's help screens and its runtime surface:
@@ -111,11 +114,14 @@ proc parseCliParamExtension*(ext: var ConfutilsParamExtension;
     return true
   false
 
-proc combineChecks[P](decls: seq[CliParam[P]]): NimNode =
+proc combineChecks[P](decls: seq[CliParam[P]];
+                      locations: CliGrammarLocations): NimNode =
   ## A compile error naming the parameter for a combine proc that cannot be
-  ## called as the merge calls it.
+  ## called as the merge calls it, placed where the ``merge`` expression was
+  ## written (``locations``, which ``cliGrammarOf`` fills for the grammar
+  ## ``decls`` belongs to; see "Source locations" in ``clispec/model``).
   result = newStmtList()
-  for p in decls:
+  for id, p in decls:
     if p.merge != cmrCombine:
       continue
     let c = p.combine
@@ -124,11 +130,14 @@ proc combineChecks[P](decls: seq[CliParam[P]]): NimNode =
       p.name & "': merge = `" & c.code & "` is not a combine proc for " &
       p.nimType & "; it must be callable as proc (candidates: " &
       "openArray[CliSourcedValue[" & p.nimType & "]]): " & p.nimType,
-      c.sourceFile, c.sourceLine, c.sourceColumn))
+      cliParamLocations(locations, id).combine))
 
-proc problemAt(message, file: string; line: int) =
+proc problemAt(message: string; at: CliSourceLocation) =
+  ## A compile error placed where ``at`` says, or with no position of its
+  ## own when the location is not known (a model built by hand).
   let n = newEmptyNode()
-  n.setLineInfo(file, line, 0)
+  if at.isSet:
+    n.setLineInfo(at.file, at.line, at.column)
   error(message, n)
 
 proc combineStmt[P](g: CliGrammar; id: int; decl: CliParam[P]): NimNode =
@@ -156,17 +165,20 @@ proc combineStmt[P](g: CliGrammar; id: int; decl: CliParam[P]): NimNode =
           newStmtList(newCall(bindSym("cliCombineFailed"), gram, lr,
             newLit(id), newDotExpr(err, ident("msg")))))))))
 
-proc cliConfigurationCode*[C, P](model: CliModel[C, P]; typeName,
+proc cliConfigurationCode*[C, P](located: CliLocatedModel[C, P]; typeName,
                                  program: string; exported: bool): NimNode =
   ## The code ``cliConfiguration`` adds to clispec's ``cliProgramCode`` for
   ## the same model and type name: the origin object types, the loaders
   ## over configuration layers and the environment, the configuration
-  ## schema and the combine procs' checks. Place it after
-  ## ``cliProgramCode``'s output, at the description's scope, which must
-  ## import ``confutils/clispec_config``.
+  ## schema and the combine procs' checks. ``located`` is the compile-time
+  ## model ``parseCliModel`` returns (or ``cliLocated`` of a model built by
+  ## hand): its diagnostics are placed where it says the description was
+  ## written. Place it after ``cliProgramCode``'s output, at the
+  ## description's scope, which must import ``confutils/clispec_config``.
   var problems: seq[CliGrammarProblem] = @[]
   var decls: seq[CliParam[P]] = @[]
-  let g = cliGrammarOf(model, program, problems, decls)
+  var locations: CliGrammarLocations
+  let g = cliGrammarOf(located, program, problems, decls, locations)
   # cliProgramCode reports ``problems``; a description with any never gets
   # this far.
   let names = cliGeneratedNames(g, typeName)
@@ -182,9 +194,9 @@ proc cliConfigurationCode*[C, P](model: CliModel[C, P]; typeName,
            else: "command '" & g.commands[k].path.join(" ") & "'") &
           " would be the type " & names.typeNames[k] & suffix &
           ", which is already the configuration object of command '" &
-          g.commands[kk].path.join(" ") & "'", g.commands[kk].sourceFile,
-          g.commands[kk].sourceLine)
-  result = newStmtList(combineChecks(decls))
+          g.commands[kk].path.join(" ") & "'",
+          cliAt(locations.commands, kk))
+  result = newStmtList(combineChecks(decls, locations))
   var typeSection = nnkTypeSection.newTree()
   for k in 0 ..< g.commands.len:
     if cliHasObject(g, k):
@@ -362,19 +374,19 @@ proc cliConfigurationCode*[C, P](model: CliModel[C, P]; typeName,
       ## named source the description declares) spells them.
       cliConfigSchemaOf(`T`.cliGrammar(), source)
 
-proc cliClassicGrammarCode*[C](model: CliModel[C, ConfutilsParamExtension];
-                              typeName, program: string;
-                              exported: bool): NimNode =
+proc cliClassicGrammarCode*[C](
+    located: CliLocatedModel[C, ConfutilsParamExtension];
+    typeName, program: string; exported: bool): NimNode =
   ## ``proc cliClassicGrammar(t: typedesc[<typeName>]): CliGrammar``: the
   ## grammar with every ``defaultValueDesc`` text applied
   ## (``cliApplyDefaultValueDescs``), which the classic help and
-  ## ``surfaceFromModel`` read. ``model`` is the description parsed with
+  ## ``surfaceFromModel`` read. ``located`` is the description parsed with
   ## ``ConfutilsParamExtension`` (``parseCliModel[C,
   ## ConfutilsParamExtension]``); ``cliConfiguration`` places the result
   ## after ``cliConfigurationCode``'s output.
   var problems: seq[CliGrammarProblem] = @[]
   var decls: seq[CliParam[ConfutilsParamExtension]] = @[]
-  discard cliGrammarOf(model, program, problems, decls)
+  discard cliGrammarOf(located, program, problems, decls)
   var descs = nnkBracket.newTree()
   for id, d in decls:
     if d.ext.hasDefaultValueDesc:
